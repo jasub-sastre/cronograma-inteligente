@@ -150,6 +150,51 @@ th:first-child { background:var(--tint) }
 .cal b { font-size:.8rem }
 .login { max-width:24rem; margin-inline:auto }
 .login input { display:block; width:100%; margin:.45rem 0; padding:.65rem }
+.activity-list { display:grid; gap:.75rem }
+.activity-card {
+  min-width:0; border:1px solid var(--ln); border-inline-start:4px solid var(--bloom);
+  border-radius:1rem; background:var(--surface);
+}
+.activity-card > summary {
+  display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center;
+  gap:.75rem; list-style:none; padding:.85rem 1rem; border-radius:.8rem;
+  cursor:pointer;
+}
+.activity-card > summary::-webkit-details-marker { display:none }
+.activity-card > summary:focus-visible { outline:3px solid var(--bloom); outline-offset:2px }
+.activity-card > summary:hover, .activity-card[open] > summary { background:var(--tint) }
+.activity-card[open] > summary { border-end-start-radius:0; border-end-end-radius:0 }
+.activity-card > summary::after {
+  content:""; display:block; width:.55rem; height:.55rem; margin:.25rem;
+  border-right:2px solid currentColor; border-bottom:2px solid currentColor;
+  transform:rotate(45deg);
+}
+.activity-card[open] > summary::after { transform:rotate(225deg) }
+.activity-name { display:block; font-size:1.05rem; line-height:1.3 }
+.activity-card .bar { display:block; margin-bottom:0 }
+.activity-body { padding:.85rem 1rem; border-top:1px solid var(--ln) }
+.today-actions { display:flex; flex-wrap:wrap; align-items:center; gap:.35rem }
+.today-log { padding-top:.5rem; margin-top:.5rem; border-top:1px solid var(--ln) }
+.plan-days {
+  display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,7rem),1fr));
+  gap:.45rem;
+}
+.today-plan .mu { display:block }
+.plan-day { min-width:0; padding:.55rem; border-radius:.65rem; background:var(--tint) }
+.plan-day b, .plan-day small { display:block }
+.plan-day input { width:100%; margin-top:.35rem; padding-inline:.3rem }
+.plan-totals { margin:0 0 .85rem; padding:.75rem; border:1px solid var(--ln); border-radius:1rem }
+.plan-totals h3 { margin:0 0 .5rem }
+.plan-summary { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:baseline; gap:.2rem .75rem }
+.plan-review { display:grid; gap:.3rem }
+.plan-review > div { border-inline-start:2px solid var(--ln); padding:.25rem .6rem }
+.weekly-list { grid-template-columns:repeat(auto-fit,minmax(min(100%,22rem),1fr)) }
+.weekly-card { display:grid; gap:.65rem; align-content:start; padding:1rem }
+.weekly-metrics { display:grid; gap:.65rem; grid-template-columns:repeat(2,minmax(0,1fr)) }
+.weekly-metrics > div { padding:.55rem; border-radius:.65rem; background:var(--tint) }
+.weekly-metrics .bar { background:var(--surface) }
+.weekly-metrics > div + div .bar i { background:var(--bloom) }
+.weekly-status { padding-top:.55rem; border-top:1px solid var(--ln); font-size:.875rem }
 @media (max-width:39rem) {
   :root { scroll-padding-top:7rem }
   .page-width { width:calc(100% - 1.25rem) }
@@ -340,7 +385,7 @@ const DN=['lun','mar','mié','jue','vie','sáb','dom'],MN=['ene','feb','mar','ab
 const sh=s=>`${DN[D.dow(s)]} ${+s.slice(8)} ${MN[+s.slice(5,7)-1]}`,ST={draft:'Borrador',active:'Activa',closed:'Cerrada'};
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const items=()=>Store.getConfig().items.filter(i=>i.type!='sleep');
-const bar=(a,b)=>`<div class="bar"><i style="width:${b?Math.min(100,a/b*100):0}%"></i></div>`;
+const bar=(a,b)=>`<span class="bar" aria-hidden="true"><i style="width:${b?Math.min(100,a/b*100):0}%"></i></span>`;
 function go(t){tab=t;render()}
 function needLogin(){try{return !Cloud.signedIn()&&!localStorage.getItem('disciplina_nologin')}catch(e){return false}}
 const landscapeNames=['El comienzo','Preparación','Perseverancia','Renovación','Fortaleza','Florecimiento'];
@@ -352,7 +397,15 @@ function paintLandscape(){
   document.body.dataset.landscape = Math.min(6,Math.max(1,week));
   $('journey-caption').textContent = 'Semana '+week+' · '+landscapeNames[document.body.dataset.landscape-1];
 }
-function render(){deferred=false;paintLandscape();if(needLogin()){$('nav').innerHTML='';$('app').innerHTML=loginView();syncBar();return}$('nav').innerHTML=[['hoy','Hoy'],['planear','Planear'],['semana','Semana'],['historial','Historial'],['stats','Stats'],['ajustes','Ajustes']].map(([k,v])=>`<button class="${tab==k?'on':''}" aria-current="${tab==k?'page':'false'}" onclick="go('${k}')">${v}</button>`).join('');$('app').innerHTML=V[tab]();syncBar()}
+function render(){deferred=false;paintLandscape();if(needLogin()){$('nav').innerHTML='';$('app').innerHTML=loginView();syncBar();return}$('nav').innerHTML=[['hoy','Hoy'],['planear','Planear'],['semana','Semana'],['historial','Historial'],['stats','Stats'],['ajustes','Ajustes']].map(([k,v])=>`<button class="${tab==k?'on':''}" aria-current="${tab==k?'page':'false'}" onclick="go('${k}')">${v}</button>`).join('');renderView();syncBar()}
+function renderView(){
+  const app=$('app');
+  const expanded=new Map([...app.querySelectorAll('details.activity-card')].map(card=>[card.id,card.open]));
+  app.innerHTML=V[tab]();
+  app.querySelectorAll('details.activity-card').forEach(card=>{
+    if(expanded.has(card.id))card.open=expanded.get(card.id);
+  });
+}
 function curWeek(){const c=Store.getConfig(),t=D.today();return selWeek||weekOf(t)||(t<c.startDate?1:c.weeks)}
 function weekSel(){const c=Store.getConfig(),n=curWeek();let o='';for(let i=1;i<=c.weeks;i++){const ds=weekDates(i);o+=`<option value=${i} ${i==n?'selected':''}>Semana ${i} (${sh(ds[0])} a ${sh(ds.at(-1))})</option>`}return`<select onchange="selWeek=+this.value;render()">${o}</select>`}
 V.hoy=()=>{const d=selDate||D.today(),n=weekOf(d);
@@ -361,33 +414,44 @@ if(!n)return h+`<p class=mu>El plan arranca el ${sh(Store.getConfig().startDate)
 const p=Store.getWeek(n).planCurrent[d]||{},g=goalsFor(n);
 const list=items().map(it=>({it,plan:+(p[it.id]||{}).min||0,time:(p[it.id]||{}).time||'',real:realMin(d,it.id)}));
 list.sort((a,b)=>(b.plan>0)-(a.plan>0)||(a.time||'99').localeCompare(b.time||'99'));
-return h+sleepCard(d)+list.map(x=>{const it=x.it,daily=g[it.id]&&g[it.id].daily,logs=Store.getLogs().filter(l=>l.date==d&&l.itemId==it.id);
-return`<div class=row><b>${it.name}</b> ${x.time?`<span class=mu>${x.time}</span>`:''} ${daily&&x.real>=daily?'<span class=ok>✅ Cumplido</span>':''}
-<div class=mu>Hecho ${fmt(x.real)} de ${fmt(x.plan)} planeados</div>${x.plan?bar(x.real,x.plan):''}
-<div>${[15,30,60].map(m=>`<button class=b onclick="addL(${it.id},${m})">+${m}</button>`).join(' ')} <input id=m${it.id} type=number min=1 placeholder=min style="width:60px"> <input id=n${it.id} placeholder="Nota" style="width:110px"> <button class="b p" onclick="addL(${it.id})">Guardar</button> ${tmr(it.id)}</div>
-${logs.map(l=>`<div class=mu>${fmt(l.min)}${l.note?': '+esc(l.note):''} <button class=b onclick="edL('${l.id}')">Editar</button> <button class=b onclick="delL('${l.id}')">Borrar</button></div>`).join('')}</div>`}).join('')};
+return h+sleepCard(d)+'<div class=activity-list>'+list.map((x,i)=>{const it=x.it,daily=g[it.id]&&g[it.id].daily,logs=Store.getLogs().filter(l=>l.date==d&&l.itemId==it.id);
+return`<details class=activity-card id="today-${d}-${it.id}" ${i===0||Store.getTimers()[it.id]?'open':''}>
+<summary><span class=today-plan><strong class=activity-name>${it.name}</strong> ${x.time?`<span class=mu>${x.time}</span>`:''} ${daily&&x.real>=daily?'<span class=ok>✅ Cumplido</span>':''}
+<span class=mu>Hecho ${fmt(x.real)} de ${fmt(x.plan)} planeados</span>${x.plan?bar(x.real,x.plan):''}</span></summary>
+<div class=activity-body><div class=today-actions>${[15,30,60].map(m=>`<button class=b onclick="addL(${it.id},${m})">+${m}</button>`).join(' ')} <input id=m${it.id} type=number min=1 placeholder=min aria-label="Minutos" style="width:70px"> <input id=n${it.id} placeholder="Nota" aria-label="Nota" style="width:110px"> <button class="b p" onclick="addL(${it.id})">Guardar</button> ${tmr(it.id)}</div>
+${logs.map(l=>`<div class="mu today-log">${fmt(l.min)}${l.note?': '+esc(l.note):''} <button class=b onclick="edL('${l.id}')">Editar</button> <button class=b onclick="delL('${l.id}')">Borrar</button></div>`).join('')}</div></details>`}).join('')+'</div>'};
 function addL(id,m){m=m||+$('m'+id).value;if(!(m>0))return alert('Escribe los minutos.');Store.addLog({date:selDate||D.today(),itemId:id,min:m,note:$('n'+id).value.trim(),source:'manual'});render()}
 function edL(id){const l=Store.getLogs().find(x=>x.id==id),m=prompt('Minutos',l.min);if(m===null)return;if(!(+m>0))return alert('Los minutos deben ser mayores que 0.');const n=prompt('Nota',l.note||'');Store.updateLog(id,{min:+m,note:n===null?l.note:n});render()}
 function delL(id){if(confirm('¿Borrar este registro?')){Store.deleteLog(id);render()}}
 V.planear=()=>{const n=curWeek();prefill(n);const w=Store.getWeek(n),p=w.planCurrent,dates=weekDates(n),t=D.today(),ro=w.status=='closed'?'disabled':'';
 let h=`<p>${weekSel()} <b>${ST[w.status]}</b></p>`;
 if(!ro)h+=`<p><button class=b onclick="autofill(${n});render()">Autollenar</button> ${n>1?`<button class=b onclick="if(confirm('¿Reemplazar este plan por el de la semana anterior?')){copyPrev(${n});render()}">Copiar semana anterior</button>`:''}</p>`;
-h+=`<div class=grid><table><tr><th>Ítem</th>${dates.map(d=>`<th>${sh(d)}</th>`).join('')}<th>Total</th></tr>`+items().map(it=>`<tr><td>${it.name}</td>${dates.map(d=>{const c=(p[d]||{})[it.id]||{},past=w.status!='draft'&&d<t;
-return`<td><input type=number min=0 step=5 value="${c.min||''}" ${ro} onchange="setP(${n},'${d}',${it.id},'min',this.value)"><br><input type=time value="${c.time||''}" ${ro} onchange="setP(${n},'${d}',${it.id},'time',this.value)">${past?`<div class=mu>real ${realMin(d,it.id)}</div>`:''}</td>`}).join('')}<td>${fmt(sumPlan(p,dates,[it.id]).m)}</td></tr>`).join('');
-h+=`<tr><th>Total del día</th>${dates.map(d=>`<th>${fmt(items().reduce((a,it)=>a+planMin(p,d,it.id),0))}</th>`).join('')}<th></th></tr></table></div>`;
+const activities=items();
+h+=`<section class=plan-totals><h3>Total del día</h3><div class=plan-days>${dates.map(d=>`
+<div class=plan-day><b>${sh(d)}</b>${fmt(activities.reduce((a,it)=>a+planMin(p,d,it.id),0))}</div>`).join('')}</div></section>`;
+h+=`<div class=activity-list aria-label="Ítem">`+activities.map((it,i)=>`<details class=activity-card id="plan-${n}-${it.id}" ${i===0?'open':''}>
+<summary><span class=plan-summary><strong class=activity-name>${it.name}</strong><span class=mu>Total ${fmt(sumPlan(p,dates,[it.id]).m)}</span></span></summary>
+<div class=activity-body><div class=plan-days>${dates.map(d=>{
+const c=(p[d]||{})[it.id]||{},past=w.status!='draft'&&d<t;
+const label=esc(sh(d)+' · '+it.name);
+return`<div class=plan-day><b>${sh(d)}</b>
+<input type=number min=0 step=5 placeholder=min aria-label="Minutos · ${label}" value="${c.min||''}" ${ro} onchange="setP(${n},'${d}',${it.id},'min',this.value)">
+<input type=time aria-label="Hora · ${label}" value="${c.time||''}" ${ro} onchange="setP(${n},'${d}',${it.id},'time',this.value)">
+${past?`<small class=mu>real ${realMin(d,it.id)}</small>`:''}</div>`}).join('')}</div></div></details>`).join('')+'</div>';
 const r=review(n),bad=r.some(x=>x.st=='wa');
-h+=`<h3>${bad?'Lo que falta':'✅ Tu plan cumple todo'}</h3>`+r.map(x=>`<div>${{ok:'✅',wa:'⚠️',over:'➕'}[x.st]} ${x.name}${x.msg.length?': <span class=mu>'+x.msg.join(', ')+'</span>':''}</div>`).join('');
+h+=`<h3>${bad?'Lo que falta':'✅ Tu plan cumple todo'}</h3><div class=plan-review>`+r.map(x=>`<div>${{ok:'✅',wa:'⚠️',over:'➕'}[x.st]} ${x.name}${x.msg.length?': <span class=mu>'+x.msg.join(', ')+'</span>':''}</div>`).join('')+'</div>';
 if(w.status=='active')h+=redistUI(n);if(w.status=='draft')h+=`<p><button class="b p" onclick="if(${!bad}||confirm('Al plan le faltan cosas. ¿Confirmar igual?')){confirmWeek(${n});render()}">Confirmar semana</button></p>`;
 if(w.status=='active')h+=`<p class=mu>El plan inicial quedó guardado. Lo que cambies ahora queda como plan modificado.</p><p><button class=b onclick="if(confirm('Al cerrar la semana ya no podrás editar el plan. ¿Cerrar?')){closeWeek(${n});render()}">Cerrar semana</button></p>`;
 return h};
 function setP(n,d,id,k,v){const w=Store.getWeek(n),day=(w.planCurrent[d]=w.planCurrent[d]||{}),c=(day[id]=day[id]||{});if(k=='min')c.min=Math.max(0,+v||0);else c.time=v;Store.saveWeek(n,w);render()}
 V.semana=()=>{const n=curWeek(),g=goalsFor(n),c=Store.getConfig();
 const row=(name,ids,goal,days,extra='')=>{const r=progress(n,ids,goal,days),f=[r.fm?fmt(r.fm):'',r.fd?r.fd+(r.fd==1?' día':' días'):''].filter(Boolean);
-return`<div class=row><b>${name}</b><div class=mu>Horas: ${fmt(r.m)} de ${fmt(goal)}</div>${bar(r.m,goal)}<div class=mu>Días: ${r.dd} de ${days}</div>${bar(r.dd,days)}
-<div>${f.length?'Te faltan '+f.join(' y '):'<span class=ok>✅ Cumplido</span>'}</div>${extra}${r.noAlcanza?`<div class=wa>⚠️ Ya no alcanzas los días: solo quedan ${r.left} disponibles</div>`:''}</div>`};
-let h=`<p>${weekSel()}</p>`;
+return`<article class="activity-card weekly-card"><strong class=activity-name>${name}</strong>
+<div class=weekly-metrics><div><div class=mu>Horas: ${fmt(r.m)} de ${fmt(goal)}</div>${bar(r.m,goal)}</div><div><div class=mu>Días: ${r.dd} de ${days}</div>${bar(r.dd,days)}</div></div>
+<div class=weekly-status><div>${f.length?'Te faltan '+f.join(' y '):'<span class=ok>✅ Cumplido</span>'}</div>${extra}${r.noAlcanza?`<div class=wa>⚠️ Ya no alcanzas los días: solo quedan ${r.left} disponibles</div>`:''}</div></article>`};
+let h=`<p>${weekSel()}</p><div class="activity-list weekly-list">`;
 items().forEach(it=>{if(it.id==4)h+=row('Empresa + dinero (bolsa)',[4,5],g.pool.goal,g.pool.days,[4,5].map(id=>{const m=progress(n,[id],0,0).m;return`<div class=${m>=g.pool.itemMin?'ok':'wa'}>${c.items.find(i=>i.id==id).name}: ${fmt(m)} de mínimo ${fmt(g.pool.itemMin)}</div>`}).join(''));else if(!it.type||it.type=='prog')h+=row(it.name,[it.id],g[it.id].goal,g[it.id].days)});
-return h+``};
+return h+'</div>'};
 V.ajustes=()=>{const c=Store.getConfig(),num=(v,on,w=60,st='')=>`<input type=number ${st} value="${v}" onchange="${on}" style="width:${w}px">`;
 return acctView()+`<h3>Plan</h3><p>Fecha de inicio <input type=date value="${c.startDate}" onchange="chgStart(this)"></p><p>Semanas ${num(c.weeks,"setC('weeks',+this.value)",50)}</p>
 <p>Minutos mínimos para que un día cuente como hecho ${num(c.dayMinMinutes,"setC('dayMinMinutes',+this.value)",50)}</p><h3>Metas</h3>`+c.items.map((it,i)=>`<div class=row><b>${it.name}</b><br>${
