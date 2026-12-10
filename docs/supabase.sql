@@ -1,0 +1,4 @@
+-- SQL que ya corriste en Supabase (guardado como referencia)
+-- Tablas con user_id + RLS: cada usuario solo ve y toca sus filas. Ver el SQL completo en el chat de la Fase 2A.
+-- tablas: config(user_id,data,updated_at) · weeks(user_id,n,data,updated_at) · logs(user_id,id,date,item_id,minutes,note,source,created_at,updated_at,deleted)
+--         sleep(user_id,date,data,updated_at,deleted) · timers(user_id,item_id,started_at,updated_at)

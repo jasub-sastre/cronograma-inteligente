@@ -1,0 +1,338 @@
+<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Disciplina semanal</title><link rel="manifest" href="manifest.webmanifest"><meta name="theme-color" content="#2f5fd0"><link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="icon-192.png">
+<style>
+:root{--bg:#fff;--fg:#1d2433;--mu:#6b7385;--ln:#dde1e8;--ok:#2e8b57;--wa:#b87a00;--ac:#2f5fd0}
+@media(prefers-color-scheme:dark){:root{--bg:#141820;--fg:#e6e9ef;--mu:#9aa3b5;--ln:#2c3342;--wa:#e0a92a}}
+body{margin:0;font:15px/1.4 system-ui,sans-serif;background:var(--bg);color:var(--fg)}
+nav{display:flex;position:sticky;top:0;z-index:2;background:var(--bg);border-bottom:1px solid var(--ln)}
+nav button{flex:1;padding:12px 6px;border:0;background:none;color:var(--mu);font:inherit}
+nav button{font-size:13px;padding:12px 2px}.cal span{display:inline-block;width:26px;text-align:center}.cal b{display:inline-block;width:58px}
+nav button.on{color:var(--ac);box-shadow:inset 0 -2px var(--ac)}
+main{max-width:960px;margin:auto;padding:12px}
+.row{border-bottom:1px solid var(--ln);padding:10px 0}.mu{color:var(--mu);font-size:13px}
+button,input,select{font:inherit}input,select{background:var(--bg);color:var(--fg);border:1px solid var(--ln);border-radius:4px;padding:3px}
+.b{padding:6px 10px;border:1px solid var(--ln);border-radius:6px;background:none;color:var(--fg);margin:2px 0}.p{background:var(--ac);color:#fff;border-color:var(--ac)}
+.bar{height:8px;background:var(--ln);border-radius:4px;overflow:hidden;margin:4px 0}.bar i{display:block;height:100%;background:var(--ac)}
+.ok{color:var(--ok)}.wa{color:var(--wa)}
+.grid{overflow-x:auto}table{border-collapse:collapse;font-size:13px}td,th{border:1px solid var(--ln);padding:4px;text-align:center}
+td input{width:56px}td input[type=time]{width:84px;font-size:11px}
+th:first-child,td:first-child{text-align:left;position:sticky;left:0;background:var(--bg);min-width:110px}
+#sync{font-size:12px;padding:4px 10px;background:var(--ln);color:var(--mu)}#sync a{color:var(--ac)}.login{max-width:340px;margin:40px auto}.login input{display:block;width:100%;box-sizing:border-box;margin:6px 0;padding:8px}.err{color:#c0392b}
+</style></head><body><div id="sync"></div><nav id="nav"></nav><main id="app"></main>
+<script id="logic">
+// ===== CONFIG POR DEFECTO =====
+function defConfig(){return{startDate:'2026-12-14',weeks:6,dayMinMinutes:1,poolGoal:900,poolMinDays:5,poolItemMin:240,sleep:{bed:'22:45',wake:'06:45'},items:[
+{id:1,name:'Intimidad con Dios',type:'prog',start:85,inc:5},{id:2,name:'Estudio de la Biblia',type:'prog',start:41,inc:3},
+{id:3,name:'Preparar el semestre',goal:360,days:5},{id:4,name:'Empresa de mi papá',type:'pool'},{id:5,name:'Ganar dinero',type:'pool'},
+{id:6,name:'Piano',goal:450,days:6},{id:7,name:'Dormir mejor',type:'sleep'},{id:8,name:'Segunda lengua',goal:270,days:6},
+{id:9,name:'Producción musical',goal:240,days:2},{id:10,name:'Concentración',goal:120,days:5},{id:11,name:'Matemáticas',goal:120,days:3}]}}
+// ===== CAPA DE DATOS: caché local + sincronización (Fase 2B) =====
+// Todo se lee/escribe en memoria + localStorage (offline-first). La nube (Cloud, en el 2.º script) solo llama a merge/diff.
+// Cada registro lleva updatedAt; gana el más reciente (por fila: log, día de sueño, semana, config, timer). Los borrados son "tombstones" (deleted:true).
+const E0='2000-01-01T00:00:00.000Z',TS=x=>x?Date.parse(x)||0:0,ISO=x=>new Date(x).toISOString();
+const Store=(()=>{const K='disciplina_v1';let s,live=null,hook=()=>{};const now=()=>new Date().toISOString();
+const def=()=>({version:3,config:defConfig(),weeks:{},logs:[],sleep:{},timers:{},tmeta:{},userId:null,lastSync:null});
+const persist=()=>{live=null;localStorage.setItem(K,JSON.stringify(s))};
+const save=()=>{persist();hook()};
+const emptyWeek=()=>({status:'draft',planInitial:null,planCurrent:{},goals:null});
+const meaningful=w=>w.status!='draft'||Object.values(w.planCurrent||{}).some(d=>Object.keys(d).some(k=>k!=1&&k!=2));
+const cfgOk=c=>{c.sleep=c.sleep||{bed:'22:45',wake:'06:45'};return c};
+return{load(){try{s=JSON.parse(localStorage.getItem(K))}catch(e){}if(!s)s=def();
+s.sleep=s.sleep||{};s.timers=s.timers||{};s.tmeta=s.tmeta||{};s.logs=s.logs||[];s.weeks=s.weeks||{};cfgOk(s.config);if(s.userId===undefined)s.userId=null;if(s.lastSync===undefined)s.lastSync=null;
+if(!s.config.updatedAt)s.config.updatedAt=E0;
+Object.values(s.weeks).forEach(w=>{if(!w.updatedAt&&meaningful(w))w.updatedAt=E0});
+Object.values(s.sleep).forEach(r=>{if(!r.updatedAt)r.updatedAt=E0});
+Object.keys(s.timers).forEach(id=>{if(!s.tmeta[id])s.tmeta[id]=E0});
+s.logs.forEach(l=>{if(!l.updatedAt)l.updatedAt=l.createdAt||E0});
+s.version=3;live=null;return s},save,setHook:f=>{hook=f},
+getConfig:()=>s.config,saveConfig:c=>{c.updatedAt=now();s.config=c;save()},
+getWeek:n=>s.weeks[n]||(s.weeks[n]=emptyWeek()),
+// quiet=true: guarda en el dispositivo sin sellar fecha ni subir (para el prellenado automático)
+saveWeek:(n,w,quiet)=>{s.weeks[n]=w;if(quiet)persist();else{w.updatedAt=now();save()}},
+getLogs:()=>live||(live=s.logs.filter(l=>!l.deleted)),
+addLog:l=>{l.id=Date.now().toString(36)+Math.random().toString(36).slice(2,6);l.createdAt=l.updatedAt=now();s.logs.push(l);save();return l},
+updateLog:(id,p)=>{Object.assign(s.logs.find(x=>x.id==id),p,{updatedAt:now()});save()},
+deleteLog:id=>{const l=s.logs.find(x=>x.id==id);if(l){l.deleted=true;l.updatedAt=now()}save()},
+getSleep:d=>{const r=s.sleep[d];return r&&!r.deleted?r:undefined},
+getSleepAll:()=>{const o={};Object.keys(s.sleep).forEach(d=>{if(!s.sleep[d].deleted)o[d]=s.sleep[d]});return o},
+saveSleep:(d,r)=>{s.sleep[d]=Object.assign({},r,{updatedAt:now()});save()},
+delSleep:d=>{if(s.sleep[d]){s.sleep[d]={deleted:true,updatedAt:now()};save()}},
+getTimers:()=>s.timers,startTimer:id=>{s.timers[id]=now();s.tmeta[id]=now();save()},
+stopTimer:id=>{const t=s.timers[id];delete s.timers[id];s.tmeta[id]=now();save();return t},
+hasData:()=>Store.getLogs().length>0||Object.values(s.weeks).some(w=>w.status!='draft'||Object.keys(w.planCurrent||{}).length>0),
+// --- sincronización ---
+userId:()=>s.userId,lastSync:()=>s.lastSync,markSynced:uid=>{s.userId=uid;s.lastSync=now();persist()},
+wipe(){s=def();persist()},
+// R = filas de la nube (formato de las tablas). Devuelve true si cambió algo local. first = primera sincronización de este dispositivo/cuenta.
+merge(R,first){let ch=false;const rc=R.config;
+if(rc&&(first?true:TS(rc.updated_at)>TS(s.config.updatedAt))){const c=cfgOk(rc.data);c.updatedAt=ISO(rc.updated_at);s.config=c;ch=true}
+R.weeks.forEach(r=>{const loc=s.weeks[r.n],rn=TS(r.updated_at),ln=TS(loc&&loc.updatedAt);
+if(rn>ln||(first&&(!loc||loc.status=='draft'))){const w=r.data;w.updatedAt=ISO(r.updated_at);s.weeks[r.n]=w;ch=true}});
+const idx=new Map(s.logs.map((l,i)=>[l.id,i]));
+R.logs.forEach(r=>{const i=idx.get(r.id),loc=i==null?null:s.logs[i];if(loc&&TS(r.updated_at)<=TS(loc.updatedAt))return;
+const l={id:r.id,date:r.date,itemId:r.item_id,min:r.minutes,note:r.note||'',source:r.source||'manual',createdAt:ISO(r.created_at),updatedAt:ISO(r.updated_at)};if(r.deleted)l.deleted=true;
+if(loc)s.logs[i]=l;else{idx.set(l.id,s.logs.length);s.logs.push(l)}if(!(r.deleted&&!loc))ch=true});
+R.sleep.forEach(r=>{const loc=s.sleep[r.date];if(TS(r.updated_at)>TS(loc&&loc.updatedAt)){s.sleep[r.date]=r.deleted?{deleted:true,updatedAt:ISO(r.updated_at)}:Object.assign({},r.data,{updatedAt:ISO(r.updated_at)});ch=true}});
+R.timers.forEach(r=>{const id=r.item_id;if(TS(r.updated_at)>TS(s.tmeta[id])){if(r.started_at)s.timers[id]=ISO(r.started_at);else delete s.timers[id];s.tmeta[id]=ISO(r.updated_at);ch=true}});
+if(ch)persist();return ch},
+// filas locales que la nube no tiene o tiene más viejas
+diff(R,uid){const mp=(a,k)=>new Map(a.map(r=>[String(r[k]),r])),newer=(l,r)=>!!l&&(!r||TS(l)>TS(r.updated_at)),o={config:[],weeks:[],logs:[],sleep:[],timers:[]};
+if(newer(s.config.updatedAt,R.config)){const{updatedAt,...data}=s.config;o.config.push({user_id:uid,data,updated_at:updatedAt})}
+const wm=mp(R.weeks,'n');Object.entries(s.weeks).forEach(([n,w])=>{if(newer(w.updatedAt,wm.get(n))){const{updatedAt,...data}=w;o.weeks.push({user_id:uid,n:+n,data,updated_at:updatedAt})}});
+const lm=mp(R.logs,'id');s.logs.forEach(l=>{if(newer(l.updatedAt,lm.get(l.id)))o.logs.push({user_id:uid,id:l.id,date:l.date,item_id:l.itemId,minutes:l.min,note:l.note||null,source:l.source||null,created_at:l.createdAt||l.updatedAt,updated_at:l.updatedAt,deleted:!!l.deleted})});
+const sm=mp(R.sleep,'date');Object.entries(s.sleep).forEach(([d,r])=>{if(newer(r.updatedAt,sm.get(d))){const{updatedAt,deleted,...data}=r;o.sleep.push({user_id:uid,date:d,data:deleted?null:data,updated_at:updatedAt,deleted:!!deleted})}});
+const tm=mp(R.timers,'item_id');Object.keys(s.tmeta).forEach(id=>{if(newer(s.tmeta[id],tm.get(id)))o.timers.push({user_id:uid,item_id:+id,started_at:s.timers[id]||null,updated_at:s.tmeta[id]})});
+return o},
+// respaldo: solo datos vivos, sin marcas internas
+exportData(){const c=JSON.parse(JSON.stringify(s.config));delete c.updatedAt;const weeks={};Object.entries(s.weeks).forEach(([n,w])=>{if(w.updatedAt||meaningful(w)){const x=JSON.parse(JSON.stringify(w));delete x.updatedAt;weeks[n]=x}});
+const sleep={};Object.entries(Store.getSleepAll()).forEach(([d,r])=>{const{updatedAt,...x}=r;sleep[d]=x});
+return{app:'disciplina-semanal',version:3,exportedAt:now(),data:{config:c,weeks,logs:Store.getLogs().map(({deleted,...l})=>l),sleep,timers:JSON.parse(JSON.stringify(s.timers))}}},
+// reemplaza TODO con d (importar o borrar todo). Lo que ya no está queda como borrado para que también se borre en la nube.
+replaceAll(d){const t=now(),inn=new Set(d.logs.map(l=>l.id));
+s.logs.forEach(l=>{if(!l.deleted&&!inn.has(l.id)){l.deleted=true;l.updatedAt=t}});
+const idx=new Map(s.logs.map((l,i)=>[l.id,i]));d.logs.forEach(l=>{const n=Object.assign({},l,{createdAt:l.createdAt||t,updatedAt:t});delete n.deleted;if(idx.has(l.id))s.logs[idx.get(l.id)]=n;else s.logs.push(n)});
+Object.keys(s.sleep).forEach(k=>{if(!s.sleep[k].deleted&&!d.sleep[k])s.sleep[k]={deleted:true,updatedAt:t}});
+Object.entries(d.sleep).forEach(([k,r])=>{s.sleep[k]=Object.assign({},r,{updatedAt:t})});
+Object.keys(s.weeks).forEach(n=>{if(!d.weeks[n])s.weeks[n]=Object.assign(emptyWeek(),{updatedAt:t})});
+Object.entries(d.weeks).forEach(([n,w])=>{s.weeks[n]=Object.assign({},w,{updatedAt:t})});
+s.config=cfgOk(Object.assign({},d.config,{updatedAt:t}));
+new Set([...Object.keys(s.timers),...Object.keys(s.tmeta),...Object.keys(d.timers)]).forEach(id=>{if(d.timers[id])s.timers[id]=d.timers[id];else delete s.timers[id];s.tmeta[id]=t});
+save()},
+reset(){Store.replaceAll({config:defConfig(),weeks:{},logs:[],sleep:{},timers:{}})}}})();
+// valida y limpia un respaldo JSON (acepta el formato exportado o el objeto crudo de la Fase 2A)
+function parseBackup(txt){let o;try{o=JSON.parse(txt)}catch(e){return{err:'El archivo no es un JSON válido.'}}
+const d=o&&o.data&&o.data.config?o.data:o;
+if(!d||typeof d!='object'||!d.config||!Array.isArray(d.config.items)||!Array.isArray(d.logs))return{err:'Este archivo no parece un respaldo de esta app.'};
+const re=/^\d{4}-\d{2}-\d{2}$/,ids=new Set(d.config.items.map(i=>+i.id));let bad=0,k=0;const seen=new Set(),logs=[];
+d.logs.forEach(l=>{if(!l||l.deleted)return;if(!(l&&re.test(l.date)&&ids.has(+l.itemId)&&+l.min>0)){bad++;return}
+let id=l.id&&!seen.has(String(l.id))?String(l.id):'imp'+Date.now().toString(36)+(k++);seen.add(id);
+logs.push({id,date:l.date,itemId:+l.itemId,min:Math.round(+l.min),note:String(l.note||''),source:l.source=='timer'?'timer':'manual',createdAt:l.createdAt||undefined})});
+const weeks={};Object.entries(d.weeks||{}).forEach(([n,w])=>{if(/^\d+$/.test(n)&&w&&typeof w.planCurrent=='object'&&w.planCurrent)weeks[n]=JSON.parse(JSON.stringify(w))});
+const sleep={};Object.entries(d.sleep||{}).forEach(([k2,r])=>{if(re.test(k2)&&r&&!r.deleted)sleep[k2]={bed:r.bed||'',wake:r.wake||'',emergency:!!r.emergency,note:String(r.note||'')}});
+const timers={};Object.entries(d.timers||{}).forEach(([id,t])=>{if(ids.has(+id)&&Date.parse(t))timers[id]=ISO(t)});
+const config=JSON.parse(JSON.stringify(d.config));delete config.updatedAt;
+return{data:{config,weeks,logs,sleep,timers},info:{logs:logs.length,bad,weeks:Object.keys(weeks).length,sleep:Object.keys(sleep).length}}}
+// ===== FECHAS (YYYY-MM-DD, Bogotá UTC-5) =====
+const D={p:s=>new Date(s+'T00:00:00Z'),f:d=>d.toISOString().slice(0,10),add:(s,n)=>D.f(new Date(D.p(s).getTime()+n*864e5)),
+dow:s=>(D.p(s).getUTCDay()+6)%7,today:()=>D.f(new Date(Date.now()-5*36e5))};
+function weekDates(n,c=Store.getConfig()){let st=c.startDate;if(n>1)st=D.add(st,7-D.dow(st)+7*(n-2));
+const a=[];for(let d=st;;d=D.add(d,1)){a.push(d);if(D.dow(d)==6)break}return a}
+function weekOf(d,c=Store.getConfig()){for(let n=1;n<=c.weeks;n++)if(weekDates(n,c).includes(d))return n;return 0}
+const r5=x=>Math.round(x/5)*5;
+const fmt=m=>{m=Math.round(m);const h=Math.floor(m/60),r=m%60;return h?(r?`${h} h ${r} min`:`${h} h`):`${r} min`};
+// ===== METAS (semana cerrada usa su copia congelada) =====
+function goalsFor(n,c=Store.getConfig()){const w=Store.getWeek(n);if(w.goals)return w.goals;
+const nd=weekDates(n,c).length,f=nd/7,g={};
+c.items.forEach(it=>{if(it.type=='prog'){const d=it.start+it.inc*(n-1);g[it.id]={daily:d,goal:d*nd,days:nd}}
+else if(!it.type)g[it.id]={goal:r5(it.goal*f),days:Math.min(it.days,nd)}});
+g.pool={goal:r5(c.poolGoal*f),days:Math.min(c.poolMinDays,nd),itemMin:r5(c.poolItemMin*f)};return g}
+// ===== PLAN: plan[fecha][itemId]={min,time} =====
+const planMin=(p,d,id)=>(p[d]&&p[d][id]&&+p[d][id].min)||0;
+function sumPlan(p,dates,ids){let m=0,days=0;dates.forEach(d=>{const x=ids.reduce((a,id)=>a+planMin(p,d,id),0);m+=x;if(x>0)days++});return{m,days}}
+function check(name,s,g){const msg=[];let st='ok';
+if(s.m<g.goal){st='wa';msg.push(`planeaste ${fmt(s.m)} de ${fmt(g.goal)}`)}
+if(s.days<g.days){st='wa';msg.push(`solo ${s.days} días de ${g.days}`)}
+if(st=='ok'&&s.m>g.goal){st='over';msg.push(`te pasaste: ${fmt(s.m)} de ${fmt(g.goal)}`)}return{name,st,msg}}
+function review(n){const c=Store.getConfig(),g=goalsFor(n),p=Store.getWeek(n).planCurrent,dates=weekDates(n),out=[];
+c.items.forEach(it=>{if(it.type=='sleep'||it.type=='pool')return;const r=check(it.name,sumPlan(p,dates,[it.id]),g[it.id]);
+if(it.type=='prog'){const low=dates.filter(d=>planMin(p,d,it.id)<g[it.id].daily).length;if(low){r.st='wa';r.msg.push(`${low} días por debajo de ${g[it.id].daily} min`)}}out.push(r)});
+const r=check('Empresa + dinero (bolsa)',sumPlan(p,dates,[4,5]),g.pool);
+[4,5].forEach(id=>{const m=sumPlan(p,dates,[id]).m;if(m<g.pool.itemMin){r.st='wa';r.msg.push(`${c.items.find(i=>i.id==id).name}: ${fmt(m)} de mínimo ${fmt(g.pool.itemMin)}`)}});
+out.push(r);return out}
+function prefill(n){const w=Store.getWeek(n);if(w.status!='draft'||w.prefilled)return;const g=goalsFor(n);
+weekDates(n).forEach(d=>Store.getConfig().items.filter(i=>i.type=='prog').forEach(i=>{const c=(w.planCurrent[d]=w.planCurrent[d]||{});if(!c[i.id])c[i.id]={min:g[i.id].daily}}));w.prefilled=true;Store.saveWeek(n,w,true)}
+function autofill(n){const c=Store.getConfig(),g=goalsFor(n),w=Store.getWeek(n),dates=weekDates(n),p=w.planCurrent,nd=dates.length;
+const put=(id,days,total)=>{dates.forEach(d=>{if(p[d])delete p[d][id]});const k=Math.min(days,nd);if(!k)return;const per=r5(total/k);
+for(let i=0;i<k;i++){const d=dates[Math.floor(i*nd/k)];(p[d]=p[d]||{})[id]={min:i==k-1?total-per*(k-1):per}}};
+c.items.forEach(it=>{if(it.type=='prog')dates.forEach(d=>{(p[d]=p[d]||{})[it.id]={min:g[it.id].daily}});else if(!it.type)put(it.id,g[it.id].days,g[it.id].goal)});
+const half=Math.max(g.pool.itemMin,r5(g.pool.goal/2));put(4,g.pool.days,half);put(5,g.pool.days,Math.max(g.pool.itemMin,g.pool.goal-half));Store.saveWeek(n,w)}
+function copyPrev(n){if(n<2)return;const pw=Store.getWeek(n-1),pd=weekDates(n-1),w=Store.getWeek(n),g=goalsFor(n);w.planCurrent={};
+weekDates(n).forEach(d=>{const src=pd.find(x=>D.dow(x)==D.dow(d));w.planCurrent[d]=src&&pw.planCurrent[src]?JSON.parse(JSON.stringify(pw.planCurrent[src])):{};
+Store.getConfig().items.filter(i=>i.type=='prog').forEach(i=>{w.planCurrent[d][i.id]={min:g[i.id].daily,time:(w.planCurrent[d][i.id]||{}).time}})});Store.saveWeek(n,w)}
+function confirmWeek(n){const w=Store.getWeek(n);w.status='active';w.planInitial=JSON.parse(JSON.stringify(w.planCurrent));Store.saveWeek(n,w)}
+function closeWeek(n){const w=Store.getWeek(n);w.goals=goalsFor(n);w.status='closed';Store.saveWeek(n,w)}
+// ===== AVANCE REAL =====
+const realMin=(d,id)=>Store.getLogs().filter(l=>l.date==d&&l.itemId==id).reduce((a,l)=>a+l.min,0);
+function dayDone(d,id,n){const g=goalsFor(n)[id];return realMin(d,id)>=(g&&g.daily?g.daily:Math.max(1,Store.getConfig().dayMinMinutes))}
+function progress(n,ids,goal,days,today=D.today()){let m=0,dd=0,left=0;
+weekDates(n).forEach(d=>{m+=ids.reduce((a,id)=>a+realMin(d,id),0);if(ids.some(id=>dayDone(d,id,n)))dd++;else if(d>=today)left++});
+const fm=Math.max(0,goal-m),fd=Math.max(0,days-dd);return{m,dd,fm,fd,left,noAlcanza:fd>left}}
+
+// ===== FASE 2A: cronómetro, sueño, redistribución, estadísticas =====
+function stopTimer(id,note='',now=Date.now()){const t=Store.stopTimer(id);if(!t)return null;const st=new Date(t).getTime();
+return Store.addLog({date:D.f(new Date(st-5*36e5)),itemId:id,min:Math.max(1,Math.round((now-st)/6e4)),note,source:'timer'})}
+// sueño: se guarda por la fecha de la MAÑANA en que te levantas (la noche es la del día anterior)
+function sleepStatus(r,c=Store.getConfig()){if(!r)return null;if(r.emergency)return'emerg';if(!r.bed&&!r.wake)return null;
+const bedOk=!r.bed||(r.bed>='12:00'&&r.bed<=c.sleep.bed),wakeOk=!r.wake||r.wake<=c.sleep.wake;return bedOk&&wakeOk?'ok':'fail'}
+const tMin=t=>{const m=+t.slice(0,2)*60+ +t.slice(3,5);return m<720?m+1440:m},tStr=m=>{m=Math.round(m)%1440;return String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0')};
+function sleepStats(all,c=Store.getConfig()){const ds=Object.keys(all).sort(),o={n:0,ok:0,fail:0,emerg:0,streak:0,avgBed:null,fails:[]},beds=[];
+ds.forEach(d=>{const st=sleepStatus(all[d],c);if(!st)return;o.n++;o[st]++;if(all[d].bed&&st!='emerg')beds.push(tMin(all[d].bed));if(st=='fail')o.fails.push({d,bed:all[d].bed,wake:all[d].wake})});
+if(beds.length)o.avgBed=tStr(beds.reduce((a,b)=>a+b,0)/beds.length);
+let d=ds.at(-1);for(let i=0;d&&i<400;i++,d=D.add(d,-1)){const st=sleepStatus(all[d],c);if(st=='ok')o.streak++;else if(st!='emerg')break}return o}
+function pending(n,today=D.today()){const p=Store.getWeek(n).planCurrent;let m=0;
+Store.getConfig().items.forEach(it=>{if(it.type=='sleep'||it.type=='prog')return;weekDates(n).filter(d=>d<today).forEach(d=>m+=Math.max(0,planMin(p,d,it.id)-realMin(d,it.id)))});return m}
+// recalcula hoy y los días que quedan según lo que falta; no toca planInitial ni días pasados
+function redistribute(n,today=D.today()){const c=Store.getConfig(),g=goalsFor(n),w=Store.getWeek(n),p=w.planCurrent,ds=weekDates(n),left=ds.filter(d=>d>=today);
+if(w.status!='active'||!left.length)return 0;
+const real=id=>ds.reduce((a,d)=>a+realMin(d,id),0),done=ids=>ds.filter(d=>d<today&&ids.some(id=>realMin(d,id)>0)).length;
+const spread=(id,k,total)=>{left.forEach(d=>{if(p[d])delete p[d][id]});if(total<=0)return;k=Math.min(Math.max(k,1),left.length);const per=Math.floor(total/k/5)*5;
+for(let i=0;i<k;i++){const d=left[Math.floor(i*left.length/k)];(p[d]=p[d]||{})[id]={min:i==k-1?total-per*(k-1):per}}};
+c.items.forEach(it=>{if(!it.type)spread(it.id,g[it.id].days-done([it.id]),g[it.id].goal-real(it.id))});
+const q=g.pool,n4=Math.max(0,q.itemMin-real(4)),n5=Math.max(0,q.itemMin-real(5)),need=q.goal-real(4)-real(5),t4=n4+Math.floor(Math.max(0,need-n4-n5)/2/5)*5,k=q.days-done([4,5]);
+spread(4,k,t4);spread(5,k,Math.max(0,need-t4));Store.saveWeek(n,w);return left.length}
+// minutos cambiados = suma de |modificado − inicial| por día e ítem
+function planStats(c=Store.getConfig()){const weeks=[],items={},dow=[0,0,0,0,0,0,0];
+for(let n=1;n<=c.weeks;n++){const w=Store.getWeek(n);if(!w.planInitial)continue;let moved=0;
+weekDates(n).forEach(d=>c.items.forEach(it=>{const a=planMin(w.planInitial,d,it.id),b=planMin(w.planCurrent,d,it.id);if(a!=b){moved+=Math.abs(a-b);items[it.id]=(items[it.id]||0)+Math.abs(a-b);dow[D.dow(d)]++}}));weeks.push({n,moved})}
+return{weeks,items,dow}}
+</script>
+<script>
+// ===== INTERFAZ =====
+let tab='hoy',selWeek=null,selDate=null;const $=id=>document.getElementById(id),V={};
+const DN=['lun','mar','mié','jue','vie','sáb','dom'],MN=['ene','feb','mar','abr','may','jun','jul','ago','sep','oct','nov','dic'];
+const sh=s=>`${DN[D.dow(s)]} ${+s.slice(8)} ${MN[+s.slice(5,7)-1]}`,ST={draft:'Borrador',active:'Activa',closed:'Cerrada'};
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const items=()=>Store.getConfig().items.filter(i=>i.type!='sleep');
+const bar=(a,b)=>`<div class="bar"><i style="width:${b?Math.min(100,a/b*100):0}%"></i></div>`;
+function go(t){tab=t;render()}
+function needLogin(){try{return !Cloud.signedIn()&&!localStorage.getItem('disciplina_nologin')}catch(e){return false}}
+function render(){deferred=false;if(needLogin()){$('nav').innerHTML='';$('app').innerHTML=loginView();syncBar();return}$('nav').innerHTML=[['hoy','Hoy'],['planear','Planear'],['semana','Semana'],['historial','Historial'],['stats','Stats'],['ajustes','Ajustes']].map(([k,v])=>`<button class="${tab==k?'on':''}" onclick="go('${k}')">${v}</button>`).join('');$('app').innerHTML=V[tab]();syncBar()}
+function curWeek(){const c=Store.getConfig(),t=D.today();return selWeek||weekOf(t)||(t<c.startDate?1:c.weeks)}
+function weekSel(){const c=Store.getConfig(),n=curWeek();let o='';for(let i=1;i<=c.weeks;i++){const ds=weekDates(i);o+=`<option value=${i} ${i==n?'selected':''}>Semana ${i} (${sh(ds[0])} a ${sh(ds.at(-1))})</option>`}return`<select onchange="selWeek=+this.value;render()">${o}</select>`}
+V.hoy=()=>{const d=selDate||D.today(),n=weekOf(d);
+let h=`<p><input type=date value="${d}" onchange="selDate=this.value;render()"> ${n?'Semana '+n:'<span class=wa>Fuera del plan</span>'}</p>`;
+if(!n)return h+`<p class=mu>El plan arranca el ${sh(Store.getConfig().startDate)}. Mientras tanto puedes armar la semana 1 en Planear.</p>`;
+const p=Store.getWeek(n).planCurrent[d]||{},g=goalsFor(n);
+const list=items().map(it=>({it,plan:+(p[it.id]||{}).min||0,time:(p[it.id]||{}).time||'',real:realMin(d,it.id)}));
+list.sort((a,b)=>(b.plan>0)-(a.plan>0)||(a.time||'99').localeCompare(b.time||'99'));
+return h+sleepCard(d)+list.map(x=>{const it=x.it,daily=g[it.id]&&g[it.id].daily,logs=Store.getLogs().filter(l=>l.date==d&&l.itemId==it.id);
+return`<div class=row><b>${it.name}</b> ${x.time?`<span class=mu>${x.time}</span>`:''} ${daily&&x.real>=daily?'<span class=ok>✅ Cumplido</span>':''}
+<div class=mu>Hecho ${fmt(x.real)} de ${fmt(x.plan)} planeados</div>${x.plan?bar(x.real,x.plan):''}
+<div>${[15,30,60].map(m=>`<button class=b onclick="addL(${it.id},${m})">+${m}</button>`).join(' ')} <input id=m${it.id} type=number min=1 placeholder=min style="width:60px"> <input id=n${it.id} placeholder="Nota" style="width:110px"> <button class="b p" onclick="addL(${it.id})">Guardar</button> ${tmr(it.id)}</div>
+${logs.map(l=>`<div class=mu>${fmt(l.min)}${l.note?': '+esc(l.note):''} <button class=b onclick="edL('${l.id}')">Editar</button> <button class=b onclick="delL('${l.id}')">Borrar</button></div>`).join('')}</div>`}).join('')};
+function addL(id,m){m=m||+$('m'+id).value;if(!(m>0))return alert('Escribe los minutos.');Store.addLog({date:selDate||D.today(),itemId:id,min:m,note:$('n'+id).value.trim(),source:'manual'});render()}
+function edL(id){const l=Store.getLogs().find(x=>x.id==id),m=prompt('Minutos',l.min);if(m===null)return;if(!(+m>0))return alert('Los minutos deben ser mayores que 0.');const n=prompt('Nota',l.note||'');Store.updateLog(id,{min:+m,note:n===null?l.note:n});render()}
+function delL(id){if(confirm('¿Borrar este registro?')){Store.deleteLog(id);render()}}
+V.planear=()=>{const n=curWeek();prefill(n);const w=Store.getWeek(n),p=w.planCurrent,dates=weekDates(n),t=D.today(),ro=w.status=='closed'?'disabled':'';
+let h=`<p>${weekSel()} <b>${ST[w.status]}</b></p>`;
+if(!ro)h+=`<p><button class=b onclick="autofill(${n});render()">Autollenar</button> ${n>1?`<button class=b onclick="if(confirm('¿Reemplazar este plan por el de la semana anterior?')){copyPrev(${n});render()}">Copiar semana anterior</button>`:''}</p>`;
+h+=`<div class=grid><table><tr><th>Ítem</th>${dates.map(d=>`<th>${sh(d)}</th>`).join('')}<th>Total</th></tr>`+items().map(it=>`<tr><td>${it.name}</td>${dates.map(d=>{const c=(p[d]||{})[it.id]||{},past=w.status!='draft'&&d<t;
+return`<td><input type=number min=0 step=5 value="${c.min||''}" ${ro} onchange="setP(${n},'${d}',${it.id},'min',this.value)"><br><input type=time value="${c.time||''}" ${ro} onchange="setP(${n},'${d}',${it.id},'time',this.value)">${past?`<div class=mu>real ${realMin(d,it.id)}</div>`:''}</td>`}).join('')}<td>${fmt(sumPlan(p,dates,[it.id]).m)}</td></tr>`).join('');
+h+=`<tr><th>Total del día</th>${dates.map(d=>`<th>${fmt(items().reduce((a,it)=>a+planMin(p,d,it.id),0))}</th>`).join('')}<th></th></tr></table></div>`;
+const r=review(n),bad=r.some(x=>x.st=='wa');
+h+=`<h3>${bad?'Lo que falta':'✅ Tu plan cumple todo'}</h3>`+r.map(x=>`<div>${{ok:'✅',wa:'⚠️',over:'➕'}[x.st]} ${x.name}${x.msg.length?': <span class=mu>'+x.msg.join(', ')+'</span>':''}</div>`).join('');
+if(w.status=='active')h+=redistUI(n);if(w.status=='draft')h+=`<p><button class="b p" onclick="if(${!bad}||confirm('Al plan le faltan cosas. ¿Confirmar igual?')){confirmWeek(${n});render()}">Confirmar semana</button></p>`;
+if(w.status=='active')h+=`<p class=mu>El plan inicial quedó guardado. Lo que cambies ahora queda como plan modificado.</p><p><button class=b onclick="if(confirm('Al cerrar la semana ya no podrás editar el plan. ¿Cerrar?')){closeWeek(${n});render()}">Cerrar semana</button></p>`;
+return h};
+function setP(n,d,id,k,v){const w=Store.getWeek(n),day=(w.planCurrent[d]=w.planCurrent[d]||{}),c=(day[id]=day[id]||{});if(k=='min')c.min=Math.max(0,+v||0);else c.time=v;Store.saveWeek(n,w);render()}
+V.semana=()=>{const n=curWeek(),g=goalsFor(n),c=Store.getConfig();
+const row=(name,ids,goal,days,extra='')=>{const r=progress(n,ids,goal,days),f=[r.fm?fmt(r.fm):'',r.fd?r.fd+(r.fd==1?' día':' días'):''].filter(Boolean);
+return`<div class=row><b>${name}</b><div class=mu>Horas: ${fmt(r.m)} de ${fmt(goal)}</div>${bar(r.m,goal)}<div class=mu>Días: ${r.dd} de ${days}</div>${bar(r.dd,days)}
+<div>${f.length?'Te faltan '+f.join(' y '):'<span class=ok>✅ Cumplido</span>'}</div>${extra}${r.noAlcanza?`<div class=wa>⚠️ Ya no alcanzas los días: solo quedan ${r.left} disponibles</div>`:''}</div>`};
+let h=`<p>${weekSel()}</p>`;
+items().forEach(it=>{if(it.id==4)h+=row('Empresa + dinero (bolsa)',[4,5],g.pool.goal,g.pool.days,[4,5].map(id=>{const m=progress(n,[id],0,0).m;return`<div class=${m>=g.pool.itemMin?'ok':'wa'}>${c.items.find(i=>i.id==id).name}: ${fmt(m)} de mínimo ${fmt(g.pool.itemMin)}</div>`}).join(''));else if(!it.type||it.type=='prog')h+=row(it.name,[it.id],g[it.id].goal,g[it.id].days)});
+return h+``};
+V.ajustes=()=>{const c=Store.getConfig(),num=(v,on,w=60,st='')=>`<input type=number ${st} value="${v}" onchange="${on}" style="width:${w}px">`;
+return acctView()+`<h3>Plan</h3><p>Fecha de inicio <input type=date value="${c.startDate}" onchange="chgStart(this)"></p><p>Semanas ${num(c.weeks,"setC('weeks',+this.value)",50)}</p>
+<p>Minutos mínimos para que un día cuente como hecho ${num(c.dayMinMinutes,"setC('dayMinMinutes',+this.value)",50)}</p><h3>Metas</h3>`+c.items.map((it,i)=>`<div class=row><b>${it.name}</b><br>${
+it.type=='prog'?`Empieza en ${num(it.start,`setI(${i},'start',this.value)`)} min al día y sube ${num(it.inc,`setI(${i},'inc',this.value)`,50)} min por semana`:
+it.type=='sleep'?`Acostarte a más tardar <input type=time value="${c.sleep.bed}" onchange="setS('bed',this.value)"> y levantarte a más tardar <input type=time value="${c.sleep.wake}" onchange="setS('wake',this.value)">`:it.type=='pool'?'<span class=mu>Parte de la bolsa de abajo</span>':
+`${num(it.goal/60,`setI(${i},'goal',this.value*60)`,60,'step=0.5')} h por semana en ${num(it.days,`setI(${i},'days',this.value)`,50)} días`}</div>`).join('')+
+`<div class=row><b>Bolsa empresa + dinero</b><br>${num(c.poolGoal/60,"setC('poolGoal',this.value*60)",60,'step=0.5')} h en ${num(c.poolMinDays,"setC('poolMinDays',+this.value)",50)} días, mínimo ${num(c.poolItemMin/60,"setC('poolItemMin',this.value*60)",60,'step=0.5')} h cada uno</div>
+<p class=mu>Los cambios aplican a la semana en curso y a las siguientes. Las semanas cerradas conservan sus metas.</p><p><button class=b onclick="if(confirm('Esto borra TODOS tus datos'+(Cloud.signedIn()?' (también los de la nube)':'')+'. ¿Seguro?')){Store.reset();render()}">Borrar todos los datos</button></p>`};
+function setC(k,v){const c=Store.getConfig();c[k]=v;Store.saveConfig(c);render()}
+function setI(i,k,v){const c=Store.getConfig();c.items[i][k]=+v;Store.saveConfig(c);render()}
+
+const hms=ms=>{const t=Math.max(0,Math.floor(ms/1e3));return[Math.floor(t/3600),Math.floor(t/60)%60,t%60].map(x=>String(x).padStart(2,'0')).join(':')};
+setInterval(()=>document.querySelectorAll('[data-t]').forEach(e=>e.textContent=hms(Date.now()-new Date(e.dataset.t))),1000);
+function tmr(id){const t=Store.getTimers()[id];return t?`<button class="b p" onclick="stopT(${id})">⏹ Parar</button> <span class=wa>⏱ <span data-t="${t}">${hms(Date.now()-new Date(t))}</span></span>`:`<button class=b onclick="Store.startTimer(${id});render()">▶ Cronómetro</button>`}
+function stopT(id){stopTimer(id,($('n'+id)||{value:''}).value.trim());render()}
+function sleepCard(d){const c=Store.getConfig(),rec=Store.getSleep(d),r=rec||{},st=sleepStatus(rec,c);
+const tag={ok:'<span class=ok>✅ Cumpliste</span>',fail:`<span class=wa>⚠️ No cumpliste${r.bed?' (acostado '+r.bed+')':''}</span>`,emerg:'<span class=mu>🆘 Emergencia (no cuenta como fallo)</span>'}[st]||'';
+return`<div class=row><b>😴 Sueño</b> <span class=mu>noche del ${sh(D.add(d,-1))} al ${sh(d)}</span> ${tag}<div class=mu>Meta: acostarte a las ${c.sleep.bed} o antes y levantarte a las ${c.sleep.wake} o antes. Si te acostaste pasada la medianoche, escribe la hora real (ej. 00:30).</div>
+<div>Me acosté <input id=sb type=time value="${r.bed||''}"> Me levanté <input id=sw type=time value="${r.wake||''}"> <label><input id=se type=checkbox ${r.emergency?'checked':''}> Emergencia</label> <input id=sn placeholder="Nota" value="${esc(r.note||'')}" style="width:110px"> <button class="b p" onclick="saveSl('${d}')">Guardar</button> ${rec?`<button class=b onclick="Store.delSleep('${d}');render()">Borrar</button>`:''}</div></div>`}
+function saveSl(d){const bed=$('sb').value,wake=$('sw').value,emergency=$('se').checked;if(!bed&&!wake&&!emergency)return alert('Escribe al menos una hora.');Store.saveSleep(d,{bed,wake,emergency,note:$('sn').value.trim()});render()}
+function redistUI(n){const m=pending(n);return`<h3>Lo que falta por redistribuir</h3><p>${m?`En días anteriores quedaron ${fmt(m)} planeados sin hacer.`:'Vas al día con lo planeado en los días pasados.'} Redistribuir recalcula hoy y los días que quedan según lo que falta de cada ítem (el plan inicial no cambia).</p><button class=b onclick="if(confirm('Se reemplaza el plan de hoy y de los días que quedan para los ítems 3 a 11. ¿Seguir?')){redistribute(${n});render()}">Redistribuir lo que falta</button>`}
+function setS(k,v){const c=Store.getConfig();c.sleep[k]=v;Store.saveConfig(c);render()}
+function chgStart(el){if(Store.hasData()&&!confirm('Ya tienes planes o registros guardados por fecha; cambiar el inicio los desalinea. ¿Cambiar igual?')){render();return}setC('startDate',el.value)}
+let selHD=null;const SI={ok:'✅',fail:'❌',emerg:'🆘'};
+V.historial=()=>{const n=curWeek(),g=goalsFor(n),w=Store.getWeek(n),ds=weekDates(n),pi=w.planInitial,pc=w.planCurrent,sd=ds.includes(selHD)?selHD:ds[0];
+const line=(name,ids,goal,days)=>{const r=progress(n,ids,goal,days);return`<tr><td>${name}</td><td>${pi?fmt(sumPlan(pi,ds,ids).m):'–'}</td><td>${fmt(sumPlan(pc,ds,ids).m)}</td><td>${fmt(r.m)} / ${fmt(goal)}</td><td>${r.dd}/${days}</td></tr>`};
+let h=`<p>${weekSel()} <b>${ST[w.status]}</b></p><div class=grid><table><tr><th>Ítem</th><th>Plan inicial</th><th>Plan modificado</th><th>Hecho / meta</th><th>Días</th></tr>`;
+items().forEach(it=>{if(it.id==4)h+=line('Empresa + dinero',[4,5],g.pool.goal,g.pool.days);else if(!it.type||it.type=='prog')h+=line(it.name,[it.id],g[it.id].goal,g[it.id].days)});
+h+=`</table></div>${pi?'':'<p class=mu>Esta semana aún no se ha confirmado, por eso no hay plan inicial.</p>'}<h3>Días</h3><p>${ds.map(d=>`<button class="b ${d==sd?'p':''}" onclick="selHD='${d}';render()">${sh(d)}<br><span class=mu>${fmt(items().reduce((a,it)=>a+realMin(d,it.id),0))}</span> ${SI[sleepStatus(Store.getSleep(d))]||''}</button>`).join(' ')}</p>`;
+h+=`<h3>${sh(sd)}</h3><div class=grid><table><tr><th>Ítem</th><th>Inicial</th><th>Modificado</th><th>Real</th></tr>`+items().map(it=>`<tr><td>${it.name}</td><td>${pi?planMin(pi,sd,it.id)||'':'–'}</td><td>${planMin(pc,sd,it.id)||''}</td><td>${realMin(sd,it.id)||''}</td></tr>`).join('')+`</table></div>`;
+const logs=Store.getLogs().filter(l=>l.date==sd);h+=logs.map(l=>`<div class=mu>${esc(Store.getConfig().items.find(i=>i.id==l.itemId).name)}: ${fmt(l.min)} (${l.source=='timer'?'cronómetro':'manual'})${l.note?' – '+esc(l.note):''}</div>`).join('');
+const sl=Store.getSleep(sd);if(sl)h+=`<div class=mu>😴 Acostado ${sl.bed||'?'}, levantado ${sl.wake||'?'}${sl.emergency?' (emergencia)':''}${sl.note?' – '+esc(sl.note):''}</div>`;return h};
+V.stats=()=>{const c=Store.getConfig(),S=sleepStats(Store.getSleepAll(),c),P=planStats(c);let h='<h3>Sueño</h3>';
+if(!S.n)h+='<p class=mu>Aún no hay registros de sueño. Se anotan en Hoy.</p>';
+else h+=`<p>Cumplidos ${S.ok}, fallados ${S.fail}, emergencias ${S.emerg}. Hora promedio de acostarte: <b>${S.avgBed||'–'}</b>. Racha: <b>${S.streak}</b> ${S.streak==1?'día':'días'}.</p>`;
+h+='<div class=cal>';for(let n=1;n<=c.weeks;n++){const ds=weekDates(n);h+=`<div><b>Sem ${n}</b>${'<span></span>'.repeat(D.dow(ds[0]))}${ds.map(d=>`<span title="${d}">${SI[sleepStatus(Store.getSleep(d),c)]||'·'}</span>`).join('')}</div>`}
+h+='</div><p class=mu>✅ cumplió · ❌ falló · 🆘 emergencia · · sin registro. Lun a dom.</p>';
+if(S.fails.length)h+='<h3>Días que fallaste</h3>'+S.fails.map(f=>`<div>${sh(f.d)}: te acostaste ${f.bed||'?'}, te levantaste ${f.wake||'?'}</div>`).join('');
+h+='<h3>Planeación: cuánto cambia el plan</h3>';
+if(!P.weeks.length)return h+'<p class=mu>Cuando confirmes una semana y la edites, aquí verás cuánto se movió.</p>';
+h+='<p class=mu>Minutos cambiados = suma de la diferencia entre plan modificado e inicial, por día e ítem.</p>'+P.weeks.map(x=>`<div>Semana ${x.n}: ${fmt(x.moved)} cambiados</div>`).join('');
+const top=Object.entries(P.items).sort((a,b)=>b[1]-a[1]);h+='<h4>Ítems que más cambian</h4>'+(top.length?top.map(([id,m])=>`<div>${c.items.find(i=>i.id==id).name}: ${fmt(m)}</div>`).join(''):'<div class=mu>Nada ha cambiado todavía.</div>');
+h+='<h4>Días que más se desordenan (celdas cambiadas)</h4><div>'+DN.map((d,i)=>`${d} ${P.dow[i]}`).join(' · ')+'</div>';return h};
+
+// ===== NUBE (Supabase por REST, sin librerías) =====
+const SB={url:'https://vjtshpkeieiylgkdhdgn.supabase.co',key:'sb_publishable_mKLKCu11VCzbRlWBgC6omA_QoESf4Wg'};
+let deferred=false;
+const Cloud=(()=>{const AK='disciplina_auth';let ses=null,busy=false,again=false,tm=null,status='idle',err='',last=null,ver=0,synced=0;
+try{ses=JSON.parse(localStorage.getItem(AK))}catch(e){}
+const keep=()=>{try{ses?localStorage.setItem(AK,JSON.stringify(ses)):localStorage.removeItem(AK)}catch(e){}};
+const E=(m,o)=>Object.assign(new Error(m),o);
+async function raw(url,opt){try{return await fetch(url,opt)}catch(e){throw E('Sin conexión',{offline:true})}}
+async function auth(grant,body){const r=await raw(`${SB.url}/auth/v1/token?grant_type=${grant}`,{method:'POST',headers:{apikey:SB.key,'Content-Type':'application/json'},body:JSON.stringify(body)});
+const j=await r.json().catch(()=>({}));if(!r.ok)throw E(j.msg||j.error_description||j.error||'Error '+r.status,{status:r.status,auth:true});
+ses={access:j.access_token,refresh:j.refresh_token,exp:Date.now()+(j.expires_in||3600)*1e3,uid:j.user.id,email:j.user.email};keep();return ses}
+async function tok(){if(!ses)throw E('Sin sesión',{auth:true});
+if(ses.exp-Date.now()<6e4){try{await auth('refresh_token',{refresh_token:ses.refresh})}catch(e){if(e.offline)throw e;if([400,401,403].includes(e.status)){ses=null;keep();throw E('Tu sesión venció. Inicia sesión otra vez.',{auth:true})}throw e}}return ses.access}
+async function api(method,path,body,prefer,retry){const t=await tok();
+const r=await raw(SB.url+'/rest/v1/'+path,{method,headers:Object.assign({apikey:SB.key,Authorization:'Bearer '+t,'Content-Type':'application/json'},prefer?{Prefer:prefer}:{}),body:body?JSON.stringify(body):undefined});
+if(r.status==401&&!retry){ses.exp=0;return api(method,path,body,prefer,true)}
+if(!r.ok){const j=await r.json().catch(()=>({}));throw E(j.message||'Error '+r.status,{status:r.status})}return method=='GET'?r.json():null}
+async function pageAll(t,order){let o=[],off=0;for(;;){const p=await api('GET',`${t}?select=*&order=${order}&limit=1000&offset=${off}`);o=o.concat(p);if(p.length<1000)return o}}
+const pull=async()=>{const[c,w,l,s,t]=await Promise.all([pageAll('config','user_id'),pageAll('weeks','n'),pageAll('logs','id'),pageAll('sleep','date'),pageAll('timers','item_id')]);return{config:c[0]||null,weeks:w,logs:l,sleep:s,timers:t}};
+const KEY={config:'user_id',weeks:'user_id,n',logs:'user_id,id',sleep:'user_id,date',timers:'user_id,item_id'};
+async function push(o){for(const t in o)for(let i=0;i<o[t].length;i+=200)await api('POST',`${t}?on_conflict=${KEY[t]}`,o[t].slice(i,i+200),'resolution=merge-duplicates,return=minimal')}
+function schedule(ms=2500){clearTimeout(tm);tm=setTimeout(()=>sync(),ms)}
+async function sync(soft){if(!ses)return;if(busy){again=true;return}if(soft&&last&&Date.now()-last<15e3)return;
+if(navigator.onLine===false){status='offline';syncBar();return}
+busy=true;status='syncing';syncBar();const v0=ver;
+try{const R=await pull(),first=!Store.lastSync()||Store.userId()!=ses.uid,ch=Store.merge(R,first);await push(Store.diff(R,ses.uid));Store.markSynced(ses.uid);last=Date.now();status='ok';err='';synced=v0;if(ch)refreshUI()}
+catch(e){err=e.message;status=e.offline?'offline':e.auth?'login':'error';if(e.auth&&!ses)render()}
+finally{busy=false;syncBar();if(again){again=false;schedule(500)}}}
+Store.setHook(()=>{ver++;if(ses)schedule();syncBar()});
+return{signedIn:()=>!!ses,email:()=>ses&&ses.email,sync,schedule,
+async login(e,p){return (await auth('password',{email:e,password:p})).uid},
+logout(){const a=ses&&ses.access;ses=null;keep();status='idle';if(a)fetch(`${SB.url}/auth/v1/logout?scope=local`,{method:'POST',headers:{apikey:SB.key,Authorization:'Bearer '+a}}).catch(()=>{})},
+info:()=>({status,err,last,dirty:ver>synced})}})();
+function refreshUI(){const a=document.activeElement;if(a&&/^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName)){deferred=true;return}render()}
+document.addEventListener('focusout',()=>setTimeout(()=>{if(deferred)refreshUI()},300));
+function syncBar(){const el=$('sync');if(!el)return;const i=Cloud.info(),hm=t=>new Date(t-5*36e5).toISOString().slice(11,16);
+el.innerHTML=!Cloud.signedIn()?'💾 Solo en este dispositivo · <a href="#" onclick="go(\'ajustes\');return false">Iniciar sesión</a>'
+:i.status=='syncing'?'🔄 Sincronizando…':i.status=='offline'?'📴 Sin conexión · tus cambios quedan guardados aquí y se suben al volver el internet'
+:i.status=='error'?'⚠️ No se pudo sincronizar ('+esc(i.err)+') · <a href="#" onclick="Cloud.sync();return false">reintentar</a>'
+:i.status=='login'?'🔑 Sesión vencida · <a href="#" onclick="go(\'ajustes\');return false">entrar de nuevo</a>'
+:i.dirty?'⏳ Cambios por subir…':'☁️ Sincronizado'+(i.last?' a las '+hm(i.last):'')}
+function loginView(){return`<div class=login><h2>Disciplina semanal</h2><p class=mu>Entra con tu cuenta para ver los mismos datos en todos tus aparatos.</p>
+<input id=lm type=email placeholder="Correo" autocomplete=username><input id=lp type=password placeholder="Contraseña" autocomplete=current-password onkeydown="if(event.key=='Enter')doLogin()">
+<p id=lmsg class=err></p><button class="b p" onclick="doLogin()">Entrar</button> <button class=b onclick="try{localStorage.setItem('disciplina_nologin','1')}catch(e){}render()">Seguir sin cuenta por ahora</button></div>`}
+function loginMsg(t,ok){const e=$('lmsg');if(e){e.textContent=t;e.className=ok?'mu':'err'}}
+async function doLogin(){const e=$('lm').value.trim(),p=$('lp').value;if(!e||!p)return loginMsg('Escribe tu correo y tu contraseña.');loginMsg('Entrando…',1);
+try{const uid=await Cloud.login(e,p);
+if(Store.userId()&&Store.userId()!=uid){if(!confirm('Este dispositivo tiene datos de otra cuenta. Se borrarán de aquí para cargar los de esta cuenta. ¿Seguir?')){Cloud.logout();return render()}Store.wipe()}
+try{localStorage.removeItem('disciplina_nologin')}catch(_){}
+go('hoy');Cloud.sync()}catch(err){loginMsg(err.offline?'No hay conexión. Para iniciar sesión necesitas internet esta primera vez.':/invalid login/i.test(err.message)?'Correo o contraseña incorrectos.':err.message)}}
+function acctView(){const i=Cloud.info(),back=`<p><button class=b onclick="doExport()">Exportar respaldo (JSON)</button> <label class=b style="display:inline-block">Importar respaldo<input type=file accept=".json,application/json" hidden onchange="doImport(this)"></label></p><p class=mu>El respaldo guarda todo (plan, registros, sueño, cronómetros). Al importar se reemplazan los datos actuales; si tienes sesión, también los de la nube.</p>`;
+return`<h3>Cuenta y datos</h3>`+(Cloud.signedIn()?`<p>☁️ ${esc(Cloud.email())}<br><span class=mu>${{syncing:'Sincronizando…',ok:'Todo al día'+(i.last?' (última vez '+new Date(i.last-5*36e5).toISOString().slice(11,16)+')':''),offline:'Sin conexión: los cambios se suben cuando vuelva',error:'Error: '+esc(i.err),login:'Sesión vencida',idle:i.dirty?'Cambios por subir':'Listo'}[i.status]}</span></p><p><button class="b p" onclick="Cloud.sync()">Sincronizar ahora</button> <button class=b onclick="if(confirm('Se cierra la sesión en este dispositivo. Tus datos se quedan guardados aquí. ¿Seguir?')){Cloud.logout();render()}">Cerrar sesión</button></p>`
+:`<p class=mu>Tus datos están solo en este dispositivo.</p><p><button class="b p" onclick="try{localStorage.removeItem('disciplina_nologin')}catch(e){}render()">Iniciar sesión</button></p>`)+back}
+function doExport(){const b=new Blob([JSON.stringify(Store.exportData(),null,1)],{type:'application/json'}),a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=`disciplina-respaldo-${D.today()}.json`;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),1e3)}
+async function doImport(el){const f=el.files[0];el.value='';if(!f)return;const r=parseBackup(await f.text());if(r.err)return alert(r.err);const i=r.info;
+if(!confirm(`Este respaldo tiene ${i.logs} registros, ${i.weeks} semanas y ${i.sleep} días de sueño${i.bad?` (se omiten ${i.bad} registros inválidos)`:''}.\n\nSe REEMPLAZAN los datos actuales${Cloud.signedIn()?' y, al sincronizar, también los de la nube':''}. Si dudas, cancela y exporta primero un respaldo de lo que tienes. ¿Importar?`))return;
+Store.replaceAll(r.data);render();alert('Respaldo importado.')}
+window.addEventListener('online',()=>Cloud.sync());document.addEventListener('visibilitychange',()=>{if(!document.hidden)Cloud.sync(true)});setInterval(()=>{if(!document.hidden)Cloud.sync(true)},12e4);
+if('serviceWorker' in navigator&&/^https?:/.test(location.protocol))navigator.serviceWorker.register('sw.js').catch(()=>{});
+Store.load();render();Cloud.sync();
+</script></body></html>
